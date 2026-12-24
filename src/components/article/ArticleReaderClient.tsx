@@ -1,0 +1,651 @@
+"use client";
+
+import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import {
+  Bookmark,
+  Clock,
+  Newspaper,
+  Pause,
+  Play,
+  Printer,
+  RotateCcw,
+  Tag,
+  TrendingDown,
+  TrendingUp,
+  Volume2,
+} from "lucide-react";
+import { useApp } from "@/lib/context/AppProviders";
+import { useLocalizedArticle, useLocalizedArticles } from "@/lib/useTranslatedArticles";
+import type {
+  ArticleItem,
+  EPaperEdition,
+  MandiCommodityRate,
+} from "@/lib/types";
+
+interface ContextualTickerCard {
+  id: string;
+  title: string;
+  subtitle: string;
+  rate: string;
+  changePct: string;
+  isUp: boolean;
+  href: string;
+}
+
+const CONTEXTUAL_ENTITIES: Array<{
+  keywords: string[];
+  card: ContextualTickerCard;
+}> = [
+  {
+    keywords: ["કપાસ", "યાર્ન", "કાપડ", "ફેબ્રિક", "સુરત", "ભિવંડી", "cotton", "textile"],
+    card: {
+      id: "ctx-cotton",
+      title: "કપાસ (શંકર-6) • MCX/હાજર",
+      subtitle: "રાજકોટ/મુંબઈ કોટન એક્સચેન્જ",
+      rate: "₹56,800 / કેન્ડી",
+      changePct: "-0.26%",
+      isUp: false,
+      href: "/category/commodity",
+    },
+  },
+  {
+    keywords: ["ઊંઘ", "ચાંદી", "બુલિયન", "gold", "silver", "bullion"],
+    card: {
+      id: "ctx-gold",
+      title: "સોનું 24K (999) • ઝવેરી બજાર",
+      subtitle: "મુંબઈ બુલિયન હાજર ભાવ",
+      rate: "₹78,450 / 10 ગ્રામ",
+      changePct: "+0.41%",
+      isUp: true,
+      href: "/category/commodity",
+    },
+  },
+  {
+    keywords: ["સરસવ", "સોયાબીન", "બજાર", "જીરું", "મસાલા", "કેસર", "mustard", "soybean"],
+    card: {
+      id: "ctx-mustard",
+      title: "સરસવ (42% સ્થિતિ) • જયપુર",
+      subtitle: "મુખ્ય કૃષિ ઉત્પાદન બજાર",
+      rate: "₹6,125 / ક્વિન્ટલ",
+      changePct: "+1.07%",
+      isUp: true,
+      href: "/category/commodity",
+    },
+  },
+  {
+    keywords: ["અદાણી", "adani", "એનસીડી"],
+    card: {
+      id: "ctx-adani",
+      title: "ADANIENT • NSE/BSE",
+      subtitle: "અદાણી એન્ટરપ્રાઇઝ લિમિટેડ",
+      rate: "₹2,548.40",
+      changePct: "+1.85%",
+      isUp: true,
+      href: "/category/corporate",
+    },
+  },
+  {
+    keywords: ["હુડકો", "hudco", "ઈન્ફ્રાસ્ટ્રક્ચર"],
+    card: {
+      id: "ctx-hudco",
+      title: "HUDCO • NSE/BSE",
+      subtitle: "હાઉસિંગ એન્ડ અર્બન ડેવલપમેન્ટ કોર્પો",
+      rate: "₹236.75",
+      changePct: "+2.40%",
+      isUp: true,
+      href: "/category/corporate",
+    },
+  },
+  {
+    keywords: ["બાય", "tata", "સ્પાઇસજેટ", "spicejet", "બેંક", "રૂપિયા", "નિકાસ", "fta"],
+    card: {
+      id: "ctx-sensex",
+      title: "BSE સેન્સેક્સ • ઈન્ડિયા બિઝનેસ ઈન્ડેક્સ",
+      subtitle: "નિકાસ અને કોર્પોરેટ સેન્ટિમેન્ટ",
+      rate: "84,605.19",
+      changePct: "+0.91%",
+      isUp: true,
+      href: "/category/udyog",
+    },
+  },
+];
+
+const BODY_FONT_SIZES = [16, 18, 21] as const;
+const TTS_SPEEDS = [1, 1.25, 1.5] as const;
+
+export function ArticleReaderClient({
+  article: rawArticle,
+  related: rawRelated,
+  topRead: rawTopRead = [],
+  mandiRates = [],
+  latestEdition,
+}: {
+  article: ArticleItem;
+  related: ArticleItem[];
+  topRead?: ArticleItem[];
+  mandiRates?: MandiCommodityRate[];
+  latestEdition?: EPaperEdition;
+}) {
+  const { isSaved, toggleSavedSlug } = useApp();
+  const article = useLocalizedArticle(rawArticle);
+  const related = useLocalizedArticles(rawRelated);
+  const topRead = useLocalizedArticles(rawTopRead);
+  const [fontIdx, setFontIdx] = useState<number>(1); // default 18px
+  const [ttsState, setTtsState] = useState<"idle" | "playing" | "paused">("idle");
+  const [ttsSpeedIdx, setTtsSpeedIdx] = useState<number>(0);
+  const saved = isSaved(article.slug);
+
+  const bodyFontSize = BODY_FONT_SIZES[fontIdx] ?? 18;
+  const ttsSpeed = TTS_SPEEDS[ttsSpeedIdx] ?? 1;
+
+  // 3 concise Key Highlights
+  const highlights = useMemo(() => {
+    const cleaned = (article.paragraphs || [])
+      .map((p) => p.replace(/^[^.]+.\s*/, "").trim())
+      .filter(Boolean)
+      .map((p) => (p.length > 130 ? `${p.slice(0, 127).trim()}...` : p));
+
+    const list: string[] = [];
+    if (article.summary) list.push(article.summary);
+    for (const p of cleaned) {
+      if (list.length >= 3) break;
+      if (!list.includes(p)) list.push(p);
+    }
+    while (list.length < 3) {
+      list.push(
+        "વ્યવસાય, ઉદ્યોગ અને સ્થાનિક બજારના નવીનતમ વિકાસ પર નિષ્ણાતોનો હકારાત્મક અભિપ્રાય."
+      );
+    }
+    return list.slice(0, 3);
+  }, [article]);
+
+  // Contextual commodity / stock cards referenced in this article
+  const contextualCards = useMemo(() => {
+    const fullText = `${article.headline} ${article.summary} ${article.paragraphs.join(" ")}`.toLowerCase();
+    const matched: ContextualTickerCard[] = [];
+    for (const entry of CONTEXTUAL_ENTITIES) {
+      if (entry.keywords.some((kw) => fullText.includes(kw.toLowerCase()))) {
+        matched.push(entry.card);
+      }
+      if (matched.length >= 2) break;
+    }
+    return matched;
+  }, [article]);
+
+  // Ensure clickable topic tags always include helpful B2B tags
+  const topicTags = useMemo(() => {
+    const base = new Set(article.tags || []);
+    if (base.size < 3) {
+      base.add(article.categoryNameHi);
+      base.add("વ્યાપાર ગુજરાતી");
+      base.add("ભારતીય બજાર");
+    }
+    return Array.from(base).slice(0, 6);
+  }, [article]);
+
+  useEffect(() => {
+    return () => {
+      if (typeof window !== "undefined" && "speechSynthesis" in window) {
+        window.speechSynthesis.cancel();
+      }
+    };
+  }, [article.slug]);
+
+  const startSpeech = (rate: number) => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    window.speechSynthesis.cancel();
+    const text = `${article.headline}. ${article.summary}. ${article.paragraphs.join(" ")}`;
+    const utter = new SpeechSynthesisUtterance(text);
+    utter.lang = "hi-IN";
+    utter.rate = rate;
+    utter.onend = () => setTtsState("idle");
+    utter.onerror = () => setTtsState("idle");
+    window.speechSynthesis.speak(utter);
+    setTtsState("playing");
+  };
+
+  const handleToggleTts = () => {
+    if (typeof window === "undefined" || !("speechSynthesis" in window)) return;
+    if (ttsState === "playing") {
+      window.speechSynthesis.pause();
+      setTtsState("paused");
+    } else if (ttsState === "paused") {
+      window.speechSynthesis.resume();
+      setTtsState("playing");
+    } else {
+      startSpeech(ttsSpeed);
+    }
+  };
+
+  const handleCycleTtsSpeed = () => {
+    const nextIdx = (ttsSpeedIdx + 1) % TTS_SPEEDS.length;
+    setTtsSpeedIdx(nextIdx);
+    if (ttsState === "playing") {
+      startSpeech(TTS_SPEEDS[nextIdx]);
+    }
+  };
+
+  const handlePrint = () => {
+    if (typeof window !== "undefined") {
+      window.print();
+    }
+  };
+
+  return (
+    <div className="mx-auto max-w-7xl px-3 py-6 sm:px-4 sm:py-8">
+
+      {/* 1. Breadcrumb Navigation (ઘર > શ્રેણી > લેખનું શીર્ષક) */}
+      <nav
+        aria-label="Breadcrumb"
+        className="mb-4 flex items-center gap-1.5 overflow-hidden text-xs text-slate-500 sm:text-sm"
+      >
+        <Link href="/" className="shrink-0 font-medium hover:text-[#016BB7]">
+          ઘર
+        </Link>
+        <span aria-hidden="true">&gt;</span>
+        <Link
+          href={`/category/${article.categorySlug}`}
+          className="shrink-0 font-bold text-[#B83232] hover:underline"
+        >
+          {article.categoryNameHi}
+        </Link>
+        <span aria-hidden="true">&gt;</span>
+        <span className="truncate font-medium text-slate-700">
+          {article.headline}
+        </span>
+      </nav>
+
+      <div className="grid grid-cols-1 gap-8 lg:grid-cols-12">
+        {/* Main Article Column */}
+        <article className="lg:col-span-8">
+          <div className="rounded-2xl bg-white p-4 shadow-sm ring-1 ring-[#C5DDF0] sm:p-8">
+            {/* Bold Category Kicker & Reading Time Badge */}
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-[#B83232] px-3 py-1 text-xs font-extrabold tracking-wide text-white uppercase">
+                  {article.categoryNameHi}
+                </span>
+                {article.epaperPageNumber && (
+                  <Link
+                    href={`/epaper?page=${article.epaperPageNumber}`}
+                    className="inline-flex items-center gap-1 rounded-full bg-[#F0F6FA] px-3 py-1 text-xs font-bold text-[#016BB7] ring-1 ring-[#C5DDF0] hover:bg-[#E3F0FA]"
+                  >
+                    <Newspaper className="h-3.5 w-3.5" />
+                    ઈ-પેપર પેજ {article.epaperPageNumber}
+                  </Link>
+                )}
+              </div>
+              <span className="inline-flex items-center gap-1.5 rounded-full bg-slate-100 px-3 py-1 text-xs font-bold text-[#0B3558]">
+                <Clock className="h-3.5 w-3.5 text-[#016BB7]" />
+                {article.readTimeMinutes} મિનિટ વાંચન
+              </span>
+            </div>
+
+            {/* High-Contrast Hindi Headline (30px desktop / 24px mobile) */}
+            <h1 className="mt-4 text-[24px] font-extrabold leading-snug text-[#111827] lg:text-[30px]">
+              {article.headline}
+            </h1>
+
+            {/* 2-Line Sub-Headline */}
+            <p className="mt-3 line-clamp-2 text-base font-medium leading-relaxed text-[#4B5563] sm:text-lg">
+              {article.summary}
+            </p>
+
+            {/* Author Byline & Timestamps */}
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-slate-200 pt-3.5">
+              <div className="flex items-center gap-3">
+                <div className="flex h-10 w-10 items-center justify-center rounded-full bg-[#016BB7] text-sm font-extrabold text-white">
+                  {article.authorInitials}
+                </div>
+                <div className="text-xs sm:text-[13px]">
+                  <p className="font-bold text-[#111827]">
+                    {article.authorName}
+                    <span className="ml-1.5 font-medium text-slate-500">
+                      • {article.authorRole}
+                    </span>
+                  </p>
+                  <p className="text-slate-500">
+                    પ્રકાશન: {article.displayDate}, {article.displayTime} • અપડેટ: {article.displayTime} IST
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {/* 2. Sticky Reader Utility Bar */}
+            <div className="sticky top-[92px] z-20 -mx-4 mt-4 flex flex-wrap items-center justify-between gap-2 border-y border-[#C5DDF0] bg-white/95 px-4 py-2.5 backdrop-blur-xs sm:-mx-8 sm:px-8 print:hidden">
+              <div className="flex flex-wrap items-center gap-2">
+                {/* Font Size Adjuster (16px / 18px / 21px) */}
+                <div className="flex items-center rounded-lg border border-[#C5DDF0] bg-[#F0F6FA] p-0.5 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setFontIdx((i) => Math.max(0, i - 1))}
+                    disabled={fontIdx === 0}
+                    className="rounded px-2 py-1 text-[#0B3558] hover:bg-white disabled:opacity-40"
+                    aria-label="ફોન્ટ નાના કરો"
+                  >
+                    a-
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFontIdx(1)}
+                    className="inline-flex items-center gap-1 rounded px-2 py-1 text-[#016BB7] hover:bg-white"
+                    aria-label="ફોન્ટ રીસેટ કરો"
+                  >
+                    <RotateCcw className="h-3 w-3" />
+                    રીસેટ
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setFontIdx((i) => Math.min(BODY_FONT_SIZES.length - 1, i + 1))}
+                    disabled={fontIdx === BODY_FONT_SIZES.length - 1}
+                    className="rounded px-2 py-1 text-[#0B3558] hover:bg-white disabled:opacity-40"
+                    aria-label="ફોન્ટ મોટું કરો"
+                  >
+                    એ+
+                  </button>
+                </div>
+
+                {/* Compact Text-to-Speech Audio Player */}
+                <div className="inline-flex items-center overflow-hidden rounded-lg border border-[#C5DDF0] bg-[#F5F9FC] text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={handleToggleTts}
+                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-[#0B3558] hover:bg-[#E3F0FA]"
+                  >
+                    {ttsState === "playing" ? (
+                      <Pause className="h-3.5 w-3.5 text-[#B83232]" />
+                    ) : (
+                      <Play className="h-3.5 w-3.5 text-[#016BB7]" />
+                    )}
+                    <Volume2 className="h-3.5 w-3.5 text-[#016BB7]" />
+                    <span>{ttsState === "playing" ? "રોકો" : "લેખ સાંભળો"}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCycleTtsSpeed}
+                    className="border-l border-[#C5DDF0] bg-white px-2 py-1.5 text-[11px] font-extrabold text-[#016BB7] hover:bg-[#E3F0FA]"
+                    aria-label="ઓડિયો ઝડપ બદલો"
+                  >
+                    {ttsSpeed}x
+                  </button>
+                </div>
+              </div>
+
+              {/* Print & Bookmark */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={handlePrint}
+                  className="hidden items-center gap-1 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50 sm:inline-flex"
+                >
+                  <Printer className="h-3.5 w-3.5" />
+                  છાપો
+                </button>
+                <button
+                  type="button"
+                  onClick={() => toggleSavedSlug(article.slug)}
+                  className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-bold transition ${
+                    saved
+                      ? "border-amber-300 bg-amber-50 text-amber-800"
+                      : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  <Bookmark className={`h-3.5 w-3.5 ${saved ? "fill-current" : ""}`} />
+                  {saved ? "સાચવેલ" : "સાચવો"}
+                </button>
+              </div>
+            </div>
+
+            {/* Hero Image */}
+            <figure className="mt-6 overflow-hidden rounded-xl bg-slate-100">
+              <img
+                src={article.imageUrl}
+                alt={article.headline}
+                className="aspect-[16/9] w-full object-cover"
+              />
+              <figcaption className="border-t border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                {article.imageCaption}
+              </figcaption>
+            </figure>
+
+            {/* 3. Shaded "મુખ્ય મુદ્દો" (3 Key Highlights) Box */}
+            <div className="mt-6 rounded-xl border-l-4 border-[#016BB7] bg-[#F0F6FA] p-4 sm:p-5">
+              <h2 className="text-sm font-extrabold tracking-wide text-[#0B3558] uppercase">
+                મુખ્ય મુદ્દાઓ (Key Highlights)
+              </h2>
+              <ul className="mt-2.5 space-y-2 text-sm leading-relaxed text-[#1F2937]">
+                {highlights.map((pt, i) => (
+                  <li key={i} className="flex items-start gap-2.5">
+                    <span className="mt-1.5 h-2 w-2 shrink-0 rounded-full bg-[#B83232]" />
+                    <span>{pt}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Scalable Devanagari Body + Embedded Contextual Financial Price Cards */}
+            <div
+              style={{ fontSize: `${bodyFontSize}px`, lineHeight: 1.85 }}
+              className="mt-6 space-y-5 text-[#1F2937]"
+            >
+              {article.paragraphs.map((para, i) => (
+                <React.Fragment key={i}>
+                  <p>{para}</p>
+                  {i === 0 && contextualCards.length > 0 && (
+                    <div className="my-5 grid grid-cols-1 gap-3 rounded-xl border border-[#C5DDF0] bg-[#FAF8F3] p-4 sm:grid-cols-2">
+                      {contextualCards.map((card) => (
+                        <Link
+                          key={card.id}
+                          href={card.href}
+                          className="flex items-center justify-between gap-3 rounded-lg bg-white p-3 ring-1 ring-[#C5DDF0] transition hover:ring-[#016BB7]"
+                        >
+                          <div className="min-w-0">
+                            <p className="truncate text-xs font-extrabold text-[#0B3558]">
+                              {card.title}
+                            </p>
+                            <p className="truncate text-[11px] text-slate-500">
+                              {card.subtitle}
+                            </p>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <p className="font-mono text-sm font-extrabold text-[#111827]">
+                              {card.rate}
+                            </p>
+                            <p
+                              className={`inline-flex items-center gap-0.5 text-xs font-bold ${
+                                card.isUp ? "text-emerald-700" : "text-[#B83232]"
+                              }`}
+                            >
+                              {card.isUp ? (
+                                <TrendingUp className="h-3.5 w-3.5" />
+                              ) : (
+                                <TrendingDown className="h-3.5 w-3.5" />
+                              )}
+                              {card.changePct}
+                            </p>
+                          </div>
+                        </Link>
+                      ))}
+                    </div>
+                  )}
+                </React.Fragment>
+              ))}
+            </div>
+
+            {/* End-of-Article Clickable Topic Tags */}
+            <div className="mt-8 flex flex-wrap items-center gap-2 border-t border-slate-200 pt-5">
+              <span className="inline-flex items-center gap-1 text-xs font-bold text-slate-500">
+                <Tag className="h-3.5 w-3.5" /> વિષય ટૅગ્સ:
+              </span>
+              {topicTags.map((tag) => (
+                <Link
+                  key={tag}
+                  href={`/search?q=${encodeURIComponent(tag)}`}
+                  className="rounded-full border border-[#C5DDF0] bg-[#F0F6FA] px-3 py-1 text-xs font-bold text-[#0B3558] hover:bg-[#E3F0FA] hover:text-[#016BB7]"
+                >
+                  #{tag}
+                </Link>
+              ))}
+            </div>
+          </div>
+
+          {/* 3-Column "સંબંધિત સમાચાર" (Related Stories) Grid */}
+          {related.length > 0 && (
+            <section className="mt-8">
+              <div className="mb-4 flex items-center justify-between border-b border-[#C5DDF0] pb-2.5">
+                <h2 className="text-lg font-extrabold text-[#111827]">
+                  સંબંધિત સમાચાર
+                </h2>
+                <Link
+                  href={`/category/${article.categorySlug}`}
+                  className="text-xs font-bold text-[#016BB7] hover:underline"
+                >
+                  બધા જુઓ →
+                </Link>
+              </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                {related.map((item) => (
+                  <Link
+                    key={item.id}
+                    href={`/article/${item.slug}`}
+                    className="group overflow-hidden rounded-xl bg-white shadow-xs ring-1 ring-[#C5DDF0] transition hover:ring-[#016BB7]"
+                  >
+                    <div className="aspect-[16/10] overflow-hidden bg-slate-100">
+                      <img
+                        src={item.imageUrl}
+                        alt={item.headline}
+                        className="h-full w-full object-cover transition duration-300 group-hover:scale-105"
+                      />
+                    </div>
+                    <div className="p-3.5">
+                      <span className="text-[11px] font-bold text-[#B83232]">
+                        {item.categoryNameHi}
+                      </span>
+                      <h3 className="mt-1 line-clamp-2 text-sm font-bold leading-snug text-[#111827] group-hover:text-[#016BB7]">
+                        {item.headline}
+                      </h3>
+                      <p className="mt-2 text-[11px] text-slate-500">
+                        {item.displayDate}
+                      </p>
+                    </div>
+                  </Link>
+                ))}
+              </div>
+            </section>
+          )}
+        </article>
+
+        {/* 4. Right-Hand Sticky Sidebar (Desktop) */}
+        <aside className="space-y-6 lg:col-span-4">
+          <div className="space-y-6 lg:sticky lg:top-28">
+            {/* (a) Today's e-Paper Page 1 Preview Card */}
+            <div className="rounded-2xl bg-[#0B3558] p-5 text-white shadow-sm">
+              <div className="flex items-center justify-between">
+                <span className="inline-flex items-center gap-1.5 text-xs font-bold text-sky-200 uppercase">
+                  <Newspaper className="h-4 w-4" />
+                  આજનું ઈ-પેપર (પાનું 1)
+                </span>
+                <span className="rounded bg-white/15 px-2 py-0.5 text-[11px] font-bold">
+                  {latestEdition?.displayDateHi || "21 ડિસેમ્બર, 2026"}
+                </span>
+              </div>
+              <div className="mt-3 rounded-xl bg-white p-3 text-[#1F2937]">
+                <div className="flex items-center justify-between border-b border-[#B83232] pb-2">
+                  <img
+                    src="/assets/logos/vyapar-gujarati-logo.svg"
+                    alt="વ્યાપાર ગુજરાતી"
+                    className="h-6 w-auto object-contain"
+                  />
+                  <span className="text-[11px] font-semibold text-slate-500">
+                    પૃષ્ઠ 1 • મફત પૂર્વાવલોકન
+                  </span>
+                </div>
+                <p className="mt-2 line-clamp-2 text-sm font-bold leading-snug text-[#111827]">
+                  {latestEdition?.pages[0]?.leadHeadline ||
+                    "ડિજિટલ ટેક્સ્ટ મોડમાં સંપૂર્ણ 10-પૃષ્ઠ સંસ્કરણ વાંચો"}
+                </p>
+              </div>
+              <Link
+                href="/epaper"
+                className="mt-3.5 inline-flex w-full items-center justify-center rounded-xl bg-[#B83232] px-4 py-2.5 text-xs font-extrabold text-white transition hover:bg-[#992626]"
+              >
+                ઈ-પેપર વાંચો →
+              </Link>
+            </div>
+
+            {/* (b) Numbered "સૌથી વધુ વાંચેલા સમાચાર" (Top 5 Most Read) */}
+            {topRead.length > 0 && (
+              <div className="rounded-2xl bg-white p-5 shadow-xs ring-1 ring-[#C5DDF0]">
+                <h3 className="border-b border-[#C5DDF0] pb-3 text-base font-extrabold text-[#111827]">
+                  સૌથી વધુ વાંચેલા સમાચાર
+                </h3>
+                <div className="mt-3 divide-y divide-slate-100">
+                  {topRead.map((item, idx) => (
+                    <Link
+                      key={item.id}
+                      href={`/article/${item.slug}`}
+                      className="group flex items-start gap-3 py-3 first:pt-0 last:pb-0"
+                    >
+                      <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#F0F6FA] text-xs font-extrabold text-[#016BB7]">
+                        {idx + 1}
+                      </span>
+                      <div className="min-w-0">
+                        <span className="text-[11px] font-bold text-[#B83232]">
+                          {item.categoryNameHi}
+                        </span>
+                        <h4 className="mt-0.5 text-sm font-bold leading-snug text-[#1F2937] group-hover:text-[#016BB7]">
+                          {item.headline}
+                        </h4>
+                      </div>
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            {/* (c) Live Mandi Mini-Ticker */}
+            {mandiRates.length > 0 && (
+              <div className="rounded-2xl bg-white p-5 shadow-xs ring-1 ring-[#C5DDF0]">
+                <div className="flex items-center justify-between border-b border-[#C5DDF0] pb-3">
+                  <h3 className="text-base font-extrabold text-[#111827]">
+                    લાઈવ મંડી મિની-ટિકર
+                  </h3>
+                  <Link
+                    href="/mandi-bhav"
+                    className="text-xs font-bold text-[#016BB7] hover:underline"
+                  >
+                    બધા અભિવ્યક્તિઓ →
+                  </Link>
+                </div>
+                <div className="mt-3 divide-y divide-slate-100">
+                  {mandiRates.slice(0, 4).map((m) => (
+                    <div
+                      key={m.id}
+                      className="flex items-center justify-between py-2 text-xs first:pt-0 last:pb-0"
+                    >
+                      <div>
+                        <p className="font-bold text-[#1F2937]">{m.commodityHi}</p>
+                        <p className="text-[11px] text-slate-500">{m.marketCenter}</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="font-mono font-bold text-[#111827]">{m.rate}</p>
+                        <p
+                          className={`font-bold ${
+                            m.isUp ? "text-emerald-700" : "text-[#B83232]"
+                          }`}
+                        >
+                          {m.isUp ? "▲" : "▼"} {m.change}
+                        </p>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        </aside>
+      </div>
+    </div>
+  );
+}
